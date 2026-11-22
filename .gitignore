@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# PyCharm
+.idea/workspace.xml
+.idea/shelf/
+
+# macOS
+.DS_Store
+
+# Обученные модели: в репозитории только лучший чекпоинт,
+# остальные пересобираются train.py
+models/*.pt
+!models/best_grid.pt
+
+# Локальный рекорд игры
+record
