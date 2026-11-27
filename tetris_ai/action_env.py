@@ -31,8 +31,8 @@ class ActionTetrisGame:
         self.queue = []
         self._refill()
         self.current = self.queue.pop(0)
+        self.next = self.queue.pop(0)
         self._refill()
-        self.next = self.queue[0]
         self.score = self.lines = self.pieces = 0
         self.level = 1
         self.done = False
@@ -136,8 +136,8 @@ class ActionTetrisGame:
         self.level = 1 + self.lines // 10
         self.pieces += 1
         self.current = self.next
-        self._refill()
         self.next = self.queue.pop(0)
+        self._refill()
         self.rotation = 0
         self.x = self.spawn_x(self.current_matrix)
         self.y = 0
