@@ -1,4 +1,4 @@
-# 🎮 Тетрис с ИИ (afterstate-сеть)
+<h1 align="center">Tetris AI</h1>
 
 ![Скриншот: тетрис с ИИ и панель нейросети](docs/screenshot.png)
 Два проекта в одной папке:
