@@ -50,6 +50,9 @@ def main():
     args.output_dir.mkdir(parents=True,exist_ok=True)
     print(f"Новая сеть: вход 5×20×10, Conv 16→32→32, скрытые слои 128→128→128, выход 5")
     print(f"Устройство: {agent.device}; шагов: {args.steps}")
+    probe = game.encode()
+    if probe.shape != (5, 20, 10) or agent.q_values(probe).shape != (1, 5):
+        raise RuntimeError("Проверка архитектуры не пройдена: ожидаются вход 5×20×10 и пять выходов")
     for step in range(1,args.steps+1):
         if game.done:
             game=ActionTetrisGame(GameConfig(max_pieces=args.max_pieces),random.Random(args.seed+step))
