@@ -1,8 +1,7 @@
 """Отрисовка тетриса и панели нейросети.
 
 Слева — игровое поле 10×20 в стиле оригинального game_tetris.py, справа —
-чёрная панель afterstate-сети: карта доски после укладки, карты свёрток,
-нейроны скрытых слоёв, единственный выход-ценность и сетка 4×10 с оценками
+чёрная панель afterstate-сети: карта доски после укладки, нейроны скрытых слоёв, единственный выход-ценность и сетка 4×10 с оценками
 всех укладок. Выбранная укладка подсвечена, невалидные клетки зачёркнуты,
 отсечённые щитом — потушены.
 """
@@ -274,52 +273,6 @@ class Renderer:
             v = v / peak
         return np.clip(floor + (1.0 - floor) * v, 0.0, 1.0)
 
-    def _draw_input_map(self, snap: NetworkSnapshot, x: int, y: int,
-                        cell: int = 6) -> None:
-        board = np.asarray(snap.input_values)
-        if board.ndim != 2:
-            return
-        h, w = board.shape
-        pygame.draw.rect(self.screen, (55, 55, 70),
-                         (x - 2, y - 2, w * cell + 3, h * cell + 3), 1)
-        for yy in range(h):
-            for xx in range(w):
-                color = (55, 105, 205) if board[yy, xx] > 0.5 else (18, 18, 26)
-                pygame.draw.rect(self.screen, color,
-                                 (x + xx * cell, y + yy * cell, cell - 1, cell - 1))
-
-        for cx, cy in snap.ghost_cells:
-            if 0 <= cx < w and 0 <= cy < h:
-                pygame.draw.rect(self.screen, (70, 170, 120),
-                                 (x + cx * cell, y + cy * cell, cell - 1, cell - 1),
-                                 1)
-
-    def _draw_conv_grid(self, acts: np.ndarray, x: int, y: int, cell: int,
-                        label: str, cols: int = 8, count: int = 16) -> None:
-        if acts is None or acts.size == 0:
-            return
-        lbl = self.text(label, (150, 150, 170), 10)
-        self.screen.blit(lbl, (x, y - 13))
-        gap = 3
-        n_maps = min(count, int(acts.shape[0]))
-        height, width = np.asarray(acts[0]).shape
-        for k in range(n_maps):
-            fmap = np.asarray(acts[k], dtype=np.float32)
-            peak = float(fmap.max())
-            if peak > 1e-9:
-                fmap = fmap / peak
-            gx = x + (k % cols) * (width * cell + gap)
-            gy = y + (k // cols) * (height * cell + gap)
-            for yy in range(height):
-                for xx in range(width):
-                    b = float(np.clip(fmap[yy, xx], 0.0, 1.0)) ** 0.65
-                    color = (int(20 + 225 * b), int(25 + 225 * b), int(35 + 220 * b))
-                    pygame.draw.rect(self.screen, color,
-                                     (gx + xx * cell, gy + yy * cell, cell, cell))
-            pygame.draw.rect(self.screen, (70, 70, 95),
-                             (gx - 1, gy - 1, width * cell + 1, height * cell + 1),
-                             1)
-
     @staticmethod
     def _q_color(value: float, low: float, high: float) -> Tuple[int, int, int]:
         if high - low < 1e-9:
@@ -345,44 +298,10 @@ class Renderer:
         self.screen.blit(self.text(subtitle, (130, 130, 150), 10),
                          (panel_x, 27))
 
-        # ------------------------------------------------------------ вход
-        self.screen.blit(self.text("вход: после укладки", (150, 150, 170), 10),
-                         (panel_x, 43))
-        self._draw_input_map(snap, panel_x, 56, cell=6)
-        self.screen.blit(
-            self.text("каналы: доска · высоты · дыры · ряды · линии",
-                      (95, 95, 110), 9),
-            (panel_x, 186),
-        )
-
-        conv = snap.conv_activations
-        if len(conv) > 0:
-            self._draw_conv_grid(
-                conv[0], panel_x + 150, 56, 3,
-                f"свёртка 1 · {min(16, conv[0].shape[0])}/{conv[0].shape[0]}",
-                cols=8, count=16,
-            )
-        if len(conv) > 1:
-            self._draw_conv_grid(
-                conv[1], panel_x, 210, 3,
-                f"свёртка 2 · {min(32, conv[1].shape[0])}/{conv[1].shape[0]}",
-                cols=16, count=32,
-            )
-        if len(conv) > 2:
-            self._draw_conv_grid(
-                conv[2], panel_x, 300, 3,
-                f"свёртка 3 · {min(32, conv[2].shape[0])}/{conv[2].shape[0]}",
-                cols=16, count=32,
-            )
-        self.screen.blit(
-            self.text("яркость карты = активация фильтра", (95, 95, 110), 9),
-            (panel_x, 372),
-        )
-        pygame.draw.line(self.screen, (45, 45, 58),
-                         (panel_x, 386), (panel_x + 405, 386))
-
+        # ----------------------------------------------- нейроны и связи
+        top, bottom = 90, 700
         # -------------------------------------------------- скрытые слои
-        top, bottom = 415, 700
+        top, bottom = 90, 700
         shown = 16
         feature_values = np.asarray(snap.feature_values).ravel()
         if feature_values.size:
