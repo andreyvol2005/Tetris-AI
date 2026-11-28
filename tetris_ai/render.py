@@ -284,94 +284,124 @@ class Renderer:
         return (int(55 + 25 * k), int(185 + 45 * k), int(185 - 55 * k))
 
     def draw_network(self, snap: NetworkSnapshot) -> None:
+        """Отображает реальные слои afterstate-CNN и оценки вариантов укладки."""
         if not self.show_network:
             return
+
         panel_x = GAME_W + 15
         pygame.draw.rect(self.screen, BG_NET, (GAME_W, 0, NET_W, 1000))
-        self.screen.blit(self.text("Пошаговая сеть DQN", TEXT_COLOR, 14), (panel_x, 8))
-        self.screen.blit(self.text("текущее поле 5×20×10 · Conv 16→32→32 · 3×128 · 5 действий",
+        self.screen.blit(self.text("Afterstate CNN · прохождение сигнала", TEXT_COLOR, 14),
+                         (panel_x, 8))
+        self.screen.blit(self.text("Conv 16→32→32 · 3×128 · выход V(s) · 40 укладок",
                                    (130, 130, 150), 10), (panel_x, 27))
 
-        top, bottom, shown = 90, 680, 16
-        features = np.asarray(snap.feature_values).ravel()
-        feature_idx = (np.linspace(0, features.size-1, shown).astype(int)
+        # Нейроны: последний выход сети — одно значение V(s), а не 40 действий.
+        top, bottom, shown = 90, 675, 16
+        features = np.asarray(snap.feature_values, dtype=np.float32).ravel()
+        feature_idx = (np.linspace(0, features.size - 1, shown).astype(int)
                        if features.size else np.zeros(0, dtype=int))
         shown_input = features[feature_idx] if features.size else np.zeros(shown, dtype=np.float32)
-        hidden = [np.asarray(v).ravel()[:shown] for v in snap.hidden_activations]
-        layer_values = [shown_input, *hidden]
-        brights = [self._bright(v) for v in layer_values]
-        xs = [panel_x+28, panel_x+88, panel_x+148, panel_x+208]
-        output_x = panel_x+300
+        hidden = [np.asarray(v, dtype=np.float32).ravel()[:shown]
+                  for v in snap.hidden_activations]
+        layer_values = [shown_input, *hidden, np.asarray([snap.chosen_value], dtype=np.float32)]
+        layer_brights = [self._bright(v) for v in layer_values[:-1]]
+        layer_brights.append(np.asarray([0.85], dtype=np.float32))
+
+        xs = [panel_x + 25, panel_x + 90, panel_x + 155, panel_x + 220, panel_x + 315]
+
         def coords_for(values, x):
-            step=(bottom-top)/max(1,len(values))
-            return [(int(x),int(top+step/2+i*step)) for i in range(len(values))]
-        coords=[coords_for(v,xs[i]) for i,v in enumerate(layer_values)]
-        out_values=np.asarray(snap.output_values,dtype=np.float32).reshape(-1)
-        out_names=["← Влево","→ Вправо","↻ По часовой","↺ Против часовой","↓ Быстрее вниз"]
-        out_top,out_bottom=185,585
-        out_coords=[(output_x,int(out_top+(out_bottom-out_top)*(i+0.5)/5)) for i in range(5)]
-        coords.append(out_coords)
+            if len(values) == 1:
+                return [(int(x), (top + bottom) // 2)]
+            step = (bottom - top) / max(1, len(values))
+            return [(int(x), int(top + step / 2 + i * step))
+                    for i in range(len(values))]
 
-        mats=[]
-        for k,weight in enumerate(snap.dense_weights):
-            if k==0:
-                mats.append(weight[:shown][:,feature_idx])
-            elif k==len(snap.dense_weights)-1:
-                mats.append(weight[:,:shown])
+        coords = [coords_for(values, xs[i]) for i, values in enumerate(layer_values)]
+
+        mats = []
+        for k, weight in enumerate(snap.dense_weights):
+            if k == 0:
+                mats.append(weight[:shown, feature_idx])
+            elif k == len(snap.dense_weights) - 1:
+                mats.append(weight[:1, :shown])
             else:
-                mats.append(weight[:shown,:shown])
-        connections=pygame.Surface((NET_W,1000),pygame.SRCALPHA)
-        for k,weight in enumerate(mats):
-            if k+1>=len(coords): break
-            src_bright=brights[k] if k<len(brights) else np.ones(shown)
-            for i,(x1,y1) in enumerate(coords[k]):
-                if i>=weight.shape[1]: continue
-                act=float(src_bright[i]) if i<len(src_bright) else 0.5
-                for j,(x2,y2) in enumerate(coords[k+1]):
-                    if j>=weight.shape[0]: continue
-                    w=float(weight[j,i])
-                    if abs(w)<0.02: continue
-                    color=WEIGHT_POS if w>0 else WEIGHT_NEG
-                    alpha=int(18+175*min(1.0,abs(w)*2.5)*(0.15+0.85*act))
-                    pygame.draw.line(connections,(*color,alpha),
-                                     (x1-GAME_W,y1),(x2-GAME_W,y2),1)
-        self.screen.blit(connections,(GAME_W,0))
-        for li,layer in enumerate(coords[:-1]):
-            for j,(x,y) in enumerate(layer):
-                b=float(brights[li][j]) if j<len(brights[li]) else 0.0
-                base=35+int(160*b)
-                pygame.draw.circle(self.screen,NEURON_BG,(x,y),5)
-                pygame.draw.circle(self.screen,(base,base,min(255,base+25)),(x,y),3)
-                pygame.draw.circle(self.screen,NEURON_BORDER,(x,y),5,1)
+                mats.append(weight[:shown, :shown])
 
-        mask=np.asarray(snap.action_mask,dtype=bool)
-        if out_values.size<5: out_values=np.pad(out_values,(0,5-out_values.size))
-        finite=out_values[np.isfinite(out_values)]
-        low=float(finite.min()) if finite.size else -1.0
-        high=float(finite.max()) if finite.size else 1.0
-        for i,(x,y) in enumerate(out_coords):
-            val=float(out_values[i])
-            color=self._q_color(val,low,high)
-            if not mask[i]: color=(65,65,75)
-            pygame.draw.circle(self.screen,NEURON_BG,(x,y),13)
-            pygame.draw.circle(self.screen,color,(x,y),10)
-            pygame.draw.circle(self.screen,CHOSEN_COLOR if i==snap.chosen_action else NEURON_BORDER,
-                               (x,y),13,2 if i==snap.chosen_action else 1)
-            label=self.text(out_names[i],CHOSEN_COLOR if i==snap.chosen_action else TEXT_COLOR,11)
-            self.screen.blit(label,(x+18,y-label.get_height()//2))
-            value=self.text(f"{val:+.2f}",(160,160,175),9)
-            self.screen.blit(value,(x+18,y+9))
-        names=["признаки","скр. 1","скр. 2","скр. 3","действия"]
-        for i,name in enumerate(names):
-            x=output_x if i==4 else xs[i]
-            label=self.text(name,TEXT_COLOR,10)
-            self.screen.blit(label,(x-label.get_width()//2,715))
-        chosen=out_names[snap.chosen_action] if 0<=snap.chosen_action<5 else "?"
-        self.screen.blit(self.text(f"выбор сети: {chosen}",CHOSEN_COLOR,13),(panel_x,755))
-        self.screen.blit(self.text("Q-оценка каждого действия; серый = действие сейчас недоступно",
-                                   (125,125,145),9),(panel_x,780))
-        self.screen.blit(self.text("гравитация действует автоматически; ↓ ускоряет падение",
-                                   (125,125,145),9),(panel_x,800))
+        connections = pygame.Surface((NET_W, 1000), pygame.SRCALPHA)
+        for k, weight in enumerate(mats):
+            if k + 1 >= len(coords):
+                break
+            src_bright = layer_brights[k]
+            for i, (x1, y1) in enumerate(coords[k]):
+                if i >= weight.shape[1]:
+                    continue
+                activity = float(src_bright[i]) if i < len(src_bright) else 0.5
+                for j, (x2, y2) in enumerate(coords[k + 1]):
+                    if j >= weight.shape[0]:
+                        continue
+                    w = float(weight[j, i])
+                    if abs(w) < 0.02:
+                        continue
+                    color = WEIGHT_POS if w > 0 else WEIGHT_NEG
+                    alpha = int(20 + 185 * min(1.0, abs(w) * 2.5) *
+                                (0.15 + 0.85 * activity))
+                    pygame.draw.line(connections, (*color, alpha),
+                                     (x1 - GAME_W, y1), (x2 - GAME_W, y2), 1)
+        self.screen.blit(connections, (GAME_W, 0))
+
+        for li, layer in enumerate(coords):
+            for j, (x, y) in enumerate(layer):
+                b = float(layer_brights[li][j]) if j < len(layer_brights[li]) else 0.0
+                base = 35 + int(160 * b)
+                radius = 9 if li == len(coords) - 1 else 5
+                pygame.draw.circle(self.screen, NEURON_BG, (x, y), radius)
+                pygame.draw.circle(self.screen, CHOSEN_COLOR if li == len(coords) - 1
+                                   else (base, base, min(255, base + 25)),
+                                   (x, y), max(2, radius - 2))
+                pygame.draw.circle(self.screen, NEURON_BORDER, (x, y), radius, 1)
+
+        layer_names = ["признаки", "скр. 1", "скр. 2", "скр. 3", "V(s)"]
+        for i, name in enumerate(layer_names):
+            label = self.text(name, TEXT_COLOR, 10)
+            self.screen.blit(label, (xs[i] - label.get_width() // 2, 700))
+        value_label = self.text(f"ценность позиции: {snap.chosen_value:+.3f}",
+                                CHOSEN_COLOR, 12)
+        self.screen.blit(value_label, (panel_x, 730))
+
+        # Отдельная матрица 4×10 показывает оценки допустимых укладок.
+        # Это кандидаты, оценённые одной и той же сетью; они не являются
+        # отдельными нейронами выходного слоя.
+        q_values = np.asarray(snap.output_values, dtype=np.float32).reshape(-1)
+        mask = np.asarray(snap.action_mask, dtype=bool).reshape(-1)
+        finite = q_values[np.isfinite(q_values)]
+        low = float(finite.min()) if finite.size else -1.0
+        high = float(finite.max()) if finite.size else 1.0
+        self.screen.blit(self.text("Оценки укладок: поворот × колонка",
+                                   TEXT_COLOR, 11), (panel_x, 770))
+        cell_w, cell_h = 35, 29
+        grid_x, grid_y = panel_x + 42, 798
+        for rotation in range(4):
+            row_y = grid_y + rotation * 36
+            rot_label = self.text(f"{rotation * 90:3d}°", (145, 145, 165), 9)
+            self.screen.blit(rot_label, (panel_x, row_y + 7))
+            for column in range(10):
+                action = rotation * 10 + column
+                x = grid_x + column * cell_w
+                rect = pygame.Rect(x, row_y, cell_w - 3, cell_h)
+                evaluated = action < len(mask) and bool(mask[action])
+                value = float(q_values[action]) if action < len(q_values) else float("-inf")
+                fill = self._q_color(value, low, high) if evaluated and np.isfinite(value) else (48, 48, 58)
+                pygame.draw.rect(self.screen, fill, rect, border_radius=3)
+                border = CHOSEN_COLOR if action == snap.chosen_action else (85, 85, 100)
+                pygame.draw.rect(self.screen, border, rect,
+                                 2 if action == snap.chosen_action else 1, border_radius=3)
+                txt = f"{value:+.1f}" if evaluated and np.isfinite(value) else "—"
+                label = self.text(txt, (245, 245, 250) if evaluated else (105, 105, 118), 8)
+                self.screen.blit(label, label.get_rect(center=rect.center))
+
+        legend = self.text("Жёлтая рамка — выбранная укладка · серый — не оценивалась",
+                           (125, 125, 145), 9)
+        self.screen.blit(legend, (panel_x, 950))
 
     # --------------------------------------------------------------- общий вызов
     def draw(self, game: TetrisGame, best: int, info: str = "",
