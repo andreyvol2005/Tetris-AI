@@ -6,6 +6,7 @@ import random
 from pathlib import Path
 
 import pygame
+import numpy as np
 
 from .agent import AfterstateAgent
 from .expert import rank_actions
@@ -16,18 +17,16 @@ from .render import PieceVisual, Renderer
 def select_action(agent, game, top_k: int):
     ranked = rank_actions(game)
     if not ranked:
-        return None, None
+        return None, None, None
     candidates = ranked[:max(1, top_k)]
-    states = []
-    for item in candidates:
-        placement = game.placement(item.action)
-        from .expert import apply_placement
-        from .state import encode_afterstate
-        board, lines = apply_placement(game.board, placement, game.current)
-        states.append(encode_afterstate(board, lines))
-    values = agent.value_batch(__import__("numpy").stack(states))
+    values, q_all = agent.evaluate_ranked(game, candidates)
+    if values.size == 0:
+        return None, None, None
     index = int(values.argmax())
-    return candidates[index].action, candidates[index]
+    chosen = candidates[index]
+    evaluated_mask = np.isfinite(q_all)
+    snapshot = agent.snapshot(game, chosen.action, q_all, evaluated_mask)
+    return chosen.action, chosen, snapshot
 
 
 def main():
@@ -45,7 +44,7 @@ def main():
     if not args.model.exists():
         raise SystemExit(f"Модель не найдена: {args.model}. Сначала выполните python train.py")
     agent = AfterstateAgent.load(args.model, args.device)
-    renderer = Renderer(show_network=False, headless=args.headless)
+    renderer = Renderer(show_network=True, headless=args.headless)
     clock = pygame.time.Clock()
     games = 0
     best_score = 0
@@ -57,6 +56,7 @@ def main():
                 random.Random(seed) if seed is not None else random.Random(),
             )
             paused = False
+            snapshot = None
             while not game.done:
                 events = renderer.pump()
                 if events is None:
@@ -65,23 +65,23 @@ def main():
                     if event.type == pygame.KEYDOWN and event.key == pygame.K_p:
                         paused = not paused
                 if paused:
-                    renderer.draw(game, best_score, "ИИ · пауза", paused=True)
+                    renderer.draw(game, best_score, "ИИ · пауза", snapshot=snapshot, paused=True)
                     clock.tick(30)
                     continue
-                action, item = select_action(agent, game, args.top_k)
+                action, item, snapshot = select_action(agent, game, args.top_k)
                 if item is None:
                     break
                 placement = game.placement(action)
                 piece = PieceVisual(game.current, placement.matrix, placement.x, placement.y)
                 renderer.draw(game, best_score,
                               f"Afterstate CNN · поворот {placement.rotation} · колонка {placement.column}",
-                              piece=piece)
+                              piece=piece, snapshot=snapshot)
                 game.step(action)
                 clock.tick(max(1, args.speed))
             games += 1
             best_score = max(best_score, game.score)
             print(f"Игра {games}: счёт {game.score}, линии {game.lines}, фигур {game.pieces}")
-            renderer.draw(game, best_score, "ИИ")
+            renderer.draw(game, best_score, "ИИ", snapshot=snapshot)
             if not args.headless and not renderer.wait_click():
                 break
     finally:
