@@ -157,29 +157,32 @@ def main():
         placement_state = states[items.index(chosen)].astype(np.float16)
         result = game.step(chosen.action)
 
-        next_state = np.zeros((5, 20, 10), dtype=np.float16)
-        if not result.done:
+        result_done = result.done
+        next_value = 0.0
+        if not result_done:
             next_ranked = rank_actions(game)
-            next_items, next_states = candidate_states(game, next_ranked, args.top_k)
+            _, next_states = candidate_states(game, next_ranked, args.top_k)
             if next_states:
-                next_state = next_states[0].astype(np.float16)
-                result_done = False
+                next_tensor = torch.as_tensor(
+                    np.stack(next_states), dtype=torch.float32, device=agent.device
+                )
+                with torch.no_grad():
+                    next_value = float(agent.target(next_tensor).max().item())
             else:
                 result_done = True
-        else:
-            result_done = True
 
-        replay.append((placement_state, float(result.reward) / 10.0, next_state, result_done))
+        # Храним max target-Q следующего afterstate по всем кандидатам.
+        replay.append((placement_state, float(result.reward) / 10.0, next_value, result_done))
         if len(replay) >= args.warmup:
             batch = random.sample(replay, min(args.batch, len(replay)))
-            states_b, rewards_b, next_b, dones_b = zip(*batch)
+            states_b, rewards_b, next_values_b, dones_b = zip(*batch)
             s = torch.as_tensor(np.stack(states_b), dtype=torch.float32, device=agent.device)
             r = torch.as_tensor(rewards_b, dtype=torch.float32, device=agent.device).unsqueeze(1)
-            ns = torch.as_tensor(np.stack(next_b), dtype=torch.float32, device=agent.device)
+            next_values = torch.as_tensor(next_values_b, dtype=torch.float32, device=agent.device).unsqueeze(1)
             d = torch.as_tensor(dones_b, dtype=torch.float32, device=agent.device).unsqueeze(1)
             q = agent.net(s)
             with torch.no_grad():
-                target = r + args.gamma * agent.target(ns) * (1.0 - d)
+                target = r + args.gamma * next_values * (1.0 - d)
             td_loss = F.smooth_l1_loss(q, target)
             optimizer.zero_grad()
             td_loss.backward()
