@@ -163,10 +163,9 @@ def main():
             next_items, next_states = candidate_states(game, next_ranked, args.top_k)
             if next_states:
                 next_state = next_states[0].astype(np.float16)
+                result_done = False
             else:
                 result_done = True
-            else:
-                result_done = False
         else:
             result_done = True
 
